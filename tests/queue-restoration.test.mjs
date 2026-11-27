@@ -10,7 +10,7 @@ import vm from 'node:vm'
 
 const read = async (path) => (await readFile(new URL(path, import.meta.url), 'utf8')).replace(/\r\n/g, '\n')
 const helperSource = await read('../utils/playbackQueue.js')
-const { nativeQueueItems, queueDisplayFromNative, resolvePlaybackQueue, resolveQueueSourceAppendItems, sessionToQueueItem } = await import(`data:text/javascript;base64,${Buffer.from(helperSource).toString('base64')}`)
+const { insertQueueItem, isPlayingOrUpcoming, nativeQueueItems, queueDisplayFromNative, queueEntryKeys, queueFromNativeForSession, queueItemDisplay, queueItemPayload, resolvePlaybackQueue, resolveQueueSourceAppendItems, sessionToQueueItem, withTimeout } = await import(`data:text/javascript;base64,${Buffer.from(helperSource).toString('base64')}`)
 
 // Store module as Nuxt builds it: state factory, getters and mutations (imports are not needed by these)
 const storeSource = (await read('../store/index.js')).replace(/^import .*$/gm, '').replace(/^export const (\w+) =/gm, 'globalThis.$1 =')
@@ -56,7 +56,7 @@ function persistentPreferences() {
 
 // One UI instance (a fresh WebView): new store and container, same persisted Preferences
 function uiInstance(prefs, native = {}) {
-  const sandbox = { AbsAudioPlayer: native, AbsLogger: { info: async () => {} }, CellularPermissionHelpers: {}, nativeQueueItems, queueDisplayFromNative, resolvePlaybackQueue, resolveQueueSourceAppendItems, sessionToQueueItem, console: { ...console, log: () => {} } }
+  const sandbox = { AbsAudioPlayer: native, AbsLogger: { info: async () => {} }, CellularPermissionHelpers: {}, insertQueueItem, isPlayingOrUpcoming, nativeQueueItems, queueDisplayFromNative, queueEntryKeys, queueFromNativeForSession, queueItemDisplay, queueItemPayload, resolvePlaybackQueue, resolveQueueSourceAppendItems, sessionToQueueItem, withTimeout, console: { ...console, log: () => {} } }
   vm.runInNewContext(containerScript, sandbox)
   const state = storeSandbox.state()
   const store = {
@@ -77,7 +77,7 @@ function uiInstance(prefs, native = {}) {
       storeSandbox.mutations[name].call({ $localStore: prefs.localStore }, state, payload)
     }
   }
-  const ctx = { $platform: 'android', $store: store, $localStore: prefs.localStore, $diag: { debug: () => {} }, $toast: { error: (m) => (ctx.error = m), info: () => {} }, $refs: {}, $encode: (v) => v }
+  const ctx = { $platform: 'android', $store: store, $localStore: prefs.localStore, $diag: { debug: () => {} }, $toast: { error: (m) => (ctx.error = m), info: (m) => (ctx.info = m), success: (m) => (ctx.success = m) }, $strings: {}, $getString: (key, args = []) => `${key}:${args.join(',')}`, $eventBus: { $emit: () => {} }, $refs: {}, $encode: (v) => v }
   // Library metadata and the network are not available: restoring the display must not need them
   ctx.$nativeHttp = { get: async () => assert.fail('the Up Next restore must not fetch library data') }
   ctx.$db = { getLocalLibraryItems: async () => assert.fail('the Up Next restore must not read the library') }
@@ -356,4 +356,55 @@ test('every queue set and clear bumps the store generation', () => {
   storeSandbox.mutations.setPlaybackQueue.call(ctx, state, savedSeriesQueue())
   storeSandbox.mutations.clearPlaybackQueue.call(ctx, state)
   assert.equal(state.playbackQueueGeneration, 2)
+})
+
+// --- Play Next / Add to Queue survive a restart ---
+
+test('an item queued with Play Next is persisted and shows in Up Next after the WebView is recreated', async () => {
+  const prefs = playedSeriesYesterday()
+  const native = { items: nativeQueueItems(series13), currentIndex: 3, writes: [] }
+  const bridge = {
+    getPlaylistQueue: async () => ({ items: native.items.map((item) => ({ ...item })), currentIndex: native.currentIndex }),
+    setPlaylistQueue: async (queue) => {
+      native.items = queue.items
+      native.currentIndex = queue.currentIndex
+    }
+  }
+  const first = uiInstance(prefs, bridge)
+  first.$store.commit('setPlaybackQueue', savedSeriesQueue())
+  first.currentPlaybackSession = sessionFor(series13[3])
+  const episode = { libraryItemId: 'podX', episodeId: 'e7', localLibraryItem: null, displayTitle: 'Episode seven' }
+  assert.equal(await first.playNextSingleItem(episode), true)
+  assert.equal(native.items.length, 14)
+  assert.deepEqual(plain(native.items[4]), { libraryItemId: 'podX', episodeId: 'e7' })
+  assert.equal(native.currentIndex, 3)
+  assert.equal(first.$store.state.playbackQueue.items[4].displayTitle, 'Episode seven')
+  assert.equal(JSON.parse(prefs.data.playbackQueue).items[4].displayTitle, 'Episode seven', 'the display copy was saved with the insert')
+
+  // The WebView is recreated: a new store and container read the same Preferences and the same native queue
+  const second = uiInstance(prefs, bridge)
+  await nativeSessionArrives(second, sessionFor(series13[3]))
+  assert.equal(second.$store.state.playbackQueue.currentIndex, 3)
+  assert.equal(second.$store.state.playbackQueue.items.length, 14)
+  assert.equal(second.$store.state.playbackQueue.items[4].displayTitle, 'Episode seven')
+  assert.equal(second.$store.getters.upcoming[0].libraryItemId, 'podX', 'it is the next item up')
+})
+
+test('a queue action changes only the queue: the playing session and the player stay as they are', async () => {
+  const prefs = playedSeriesYesterday()
+  const calls = []
+  const bridge = new Proxy(
+    {
+      getPlaylistQueue: async () => ({ items: nativeQueueItems(series13), currentIndex: 3 }),
+      setPlaylistQueue: async () => calls.push('setPlaylistQueue')
+    },
+    { get: (target, name) => target[name] || (async () => calls.push(String(name))) }
+  )
+  const ui = uiInstance(prefs, bridge)
+  ui.$store.commit('setPlaybackQueue', savedSeriesQueue())
+  const session = sessionFor(series13[3])
+  ui.currentPlaybackSession = session
+  await ui.addSingleItemToQueue({ libraryItemId: 'podY', episodeId: 'e1', localLibraryItem: null, displayTitle: 'Y' })
+  assert.deepEqual(calls, ['setPlaylistQueue'], 'no prepare, play, pause, seek or close')
+  assert.equal(ui.currentPlaybackSession, session)
 })
