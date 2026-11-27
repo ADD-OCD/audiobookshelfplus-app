@@ -43,9 +43,9 @@
         <!-- Read Status Button -->
         <ui-read-icon-btn :disabled="isProcessingReadUpdate" :is-read="userIsFinished" borderless class="mx-1" @click="toggleFinished" />
 
-        <!-- Add to Playlist Button -->
-        <button v-if="!isLocal" class="mx-1.5" @click.stop="addToPlaylist">
-          <span class="material-symbols text-2xl leading-none">playlist_add</span>
+        <!-- More: Play Next, Add to Queue, Add to Playlist -->
+        <button class="flex items-center justify-center w-12 h-12 -my-1 rounded-full shrink-0" :aria-label="$getString('LabelMoreOptionsFor', [title])" @click.stop="showMore">
+          <span class="material-symbols text-2xl leading-none" aria-hidden="true">more_vert</span>
         </button>
 
         <!-- Download Section -->
@@ -198,8 +198,8 @@ export default {
     goToEpisodePage() {
       this.$router.push(`/item/${this.libraryItemId}/${this.episode.id}`)
     },
-    addToPlaylist() {
-      this.$emit('addToPlaylist', this.episode)
+    showMore() {
+      this.$emit('showMore', this.episode)
     },
     async selectFolder() {
       var folderObj = await AbsFileSystem.selectFolder({ mediaType: this.mediaType })

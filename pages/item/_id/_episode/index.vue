@@ -59,6 +59,7 @@ import { Dialog } from '@capacitor/dialog'
 import { AbsFileSystem, AbsDownloader } from '@/plugins/capacitor'
 import cellularPermissionHelpers from '@/mixins/cellularPermissionHelpers'
 import { appStorageFolderFor, safFoldersFor } from '@/utils/appStorage'
+import { queueEntryForItem } from '@/utils/playbackQueue'
 
 export default {
   async asyncData({ store, params, redirect, app }) {
@@ -148,6 +149,10 @@ export default {
     },
     libraryItemId() {
       return this.libraryItem.id
+    },
+    // The episode as the queue stores it (utils/playbackQueue.js)
+    queueEntry() {
+      return queueEntryForItem(this.libraryItem, this.episode, this.isConnectedToServer)
     },
     isConnectedToServer() {
       if (!this.isLocal) return true
@@ -273,6 +278,11 @@ export default {
     },
     moreMenuItems() {
       const items = []
+
+      if (this.queueEntry.libraryItemId && this.queueEntry.episodeId) {
+        items.push({ text: this.$strings.LabelPlayNext, value: 'playNext', icon: 'playlist_play' })
+        items.push({ text: this.$strings.LabelAddToQueue, value: 'queueAdd', icon: 'queue_music' })
+      }
 
       if (!this.userIsFinished) {
         items.push({
@@ -485,7 +495,11 @@ export default {
     },
     moreMenuAction(action) {
       this.showMoreMenu = false
-      if (action === 'markFinished') {
+      if (action === 'playNext') {
+        this.$eventBus.$emit('play-next', this.queueEntry)
+      } else if (action === 'queueAdd') {
+        this.$eventBus.$emit('add-to-queue', this.queueEntry)
+      } else if (action === 'markFinished') {
         this.toggleFinished()
       } else if (action === 'discardProgress') {
         this.discardProgress()
