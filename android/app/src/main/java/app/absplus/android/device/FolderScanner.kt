@@ -257,14 +257,28 @@ class FolderScanner(private val ctx: Context) {
     val retainedEvictionHistory = localItem.isInvalid && item.mediaType == "book" &&
             localItem.serverConnectionConfigId == item.serverConnectionConfigId && localItem.serverUserId == item.serverUserId
     val savedProgress = if (keepLocalProgress || retainedEvictionHistory) DeviceManager.dbManager.getLocalMediaProgress(localItem.id) else null
+    val progressId =
+            if (item.episodeId.isNullOrEmpty()) localItem.id
+            else "${localItem.id}-$localEpisodeId"
+    // This scan runs under the item's lock, but the player saves without it, so the existing record is read once, here,
+    // right before the decision; when it is kept nothing is written at all
+    val keptLocal = if (savedProgress == null) {
+      item.userMediaProgress?.let { server ->
+        DeviceManager.dbManager.getLocalMediaProgress(progressId)?.takeIf {
+          sameProgressOwner(it, item) && !serverProgressReplacesLocal(it, server)
+        }
+      }
+    } else null
     if (savedProgress != null) {
       result.localMediaProgress =
               repointLocalProgress(savedProgress, item.libraryItemId, item.serverConnectionConfigId, item.serverAddress, item.serverUserId)
       DeviceManager.dbManager.saveLocalMediaProgressLocked(savedProgress)
+    } else if (keptLocal != null) {
+      // Listening already on this device that is not older than the server's snapshot (an offline session not yet synced, a
+      // rewind or a reset) is never replaced by a scan; the next progress sync reconciles it with the server
+      Log.d(tag, "Keeping local progress ${keptLocal.id}: not older than the server snapshot of the download")
+      result.localMediaProgress = keptLocal
     } else item.userMediaProgress?.let { progress ->
-      val progressId =
-              if (item.episodeId.isNullOrEmpty()) localItem.id
-              else "${localItem.id}-$localEpisodeId"
       result.localMediaProgress =
               LocalMediaProgress(
                       progressId,
@@ -630,3 +644,15 @@ class FolderScanner(private val ctx: Context) {
     }
   }
 }
+
+/** The local progress belongs to the account and server this download was made for (same test as an evicted record's history). */
+internal fun sameProgressOwner(local: LocalMediaProgress, item: DownloadItem): Boolean =
+        local.serverConnectionConfigId == item.serverConnectionConfigId && local.serverUserId == item.serverUserId
+
+/**
+ * Whether a server snapshot may replace existing local progress at scan time. The same rule as the progress sync with the
+ * server (ApiHandler.syncLocalMediaProgressForUser): local wins unless the server is newer, and a newer server record is
+ * taken only if it is at least as far along or finished (otherwise the sync pushes the local listening up instead).
+ */
+internal fun serverProgressReplacesLocal(local: LocalMediaProgress, server: MediaProgress): Boolean =
+        server.lastUpdate > local.lastUpdate && (server.currentTime >= local.currentTime || server.isFinished)
