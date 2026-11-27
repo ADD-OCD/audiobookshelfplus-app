@@ -16,8 +16,8 @@
           <span class="material-symbols text-2xl fill" :class="streamIsPlaying ? '' : 'text-success'">{{ streamIsPlaying ? 'pause' : 'play_arrow' }}</span>
         </button>
       </div>
-      <div v-if="canQueue" class="w-8 min-w-8 flex justify-center">
-        <button type="button" class="w-8 h-8 flex items-center justify-center" :aria-label="$strings.LabelMore" @click.stop.prevent="showMore">
+      <div v-if="canQueue" class="w-12 min-w-12 flex justify-center">
+        <button type="button" class="w-12 h-12 rounded-full flex items-center justify-center" :aria-label="$getString('LabelMoreOptionsFor', [bookTitle])" @click.stop.prevent="showMore">
           <span class="material-symbols text-2xl" aria-hidden="true">more_vert</span>
         </button>
       </div>

@@ -6,7 +6,7 @@
       <p v-if="subtitle" class="truncate text-xs text-gray-300">{{ subtitle }}</p>
       <p class="text-xs text-gray-200 truncate">{{ $getString('LabelByAuthor', [authorName]) }}</p>
     </div>
-    <button v-if="episode && episode.id" type="button" class="flex items-center justify-center w-10 min-w-10 h-10 self-center" :aria-label="$strings.LabelMore" @click.stop.prevent="showMore">
+    <button v-if="episode && episode.id" type="button" class="flex items-center justify-center w-12 min-w-12 h-12 rounded-full self-center" :aria-label="moreLabel" @click.stop.prevent="showMore">
       <span class="material-symbols text-2xl" aria-hidden="true">more_vert</span>
     </button>
   </div>
@@ -52,6 +52,9 @@ export default {
     },
     title() {
       return this.episode?.title || 'No Title'
+    },
+    moreLabel() {
+      return this.$getString('LabelMoreOptionsFor', [this.title])
     },
     subtitle() {
       return this.mediaMetadata.title

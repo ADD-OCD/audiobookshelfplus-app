@@ -44,7 +44,7 @@
         <ui-read-icon-btn :disabled="isProcessingReadUpdate" :is-read="userIsFinished" borderless class="mx-1" @click="toggleFinished" />
 
         <!-- More: Play Next, Add to Queue, Add to Playlist -->
-        <button class="mx-1.5" :aria-label="$strings.LabelMore" @click.stop="showMore">
+        <button class="flex items-center justify-center w-12 h-12 -my-1 rounded-full shrink-0" :aria-label="$getString('LabelMoreOptionsFor', [title])" @click.stop="showMore">
           <span class="material-symbols text-2xl leading-none" aria-hidden="true">more_vert</span>
         </button>
 

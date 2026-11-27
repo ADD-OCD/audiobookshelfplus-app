@@ -696,15 +696,22 @@ test('every surface sends Play Next and Add to Queue through the shared events a
   for (const key of ['LabelPlayNext', 'LabelAddToQueue', 'LabelAddToPlaylist', 'LabelMore', 'MessageQueuePlayNext', 'MessageQueueAddedToEnd', 'MessageQueueAlreadyQueued']) assert.ok(strings[key], key)
   assert.equal(JSON.stringify(Object.keys(strings)), JSON.stringify(Object.keys(strings).slice().sort()), 'en-us stays alphabetized')
   // Rows, cards and search results open the shared menu with a labeled, keyboard-reachable button (no long press)
-  const surfaces = {
-    '../components/tables/podcast/EpisodeRow.vue': /<button class="mx-1\.5" :aria-label="\$strings\.LabelMore" @click\.stop="showMore">/,
-    '../components/tables/podcast/LatestEpisodeRow.vue': /<button class="mx-1\.5" :aria-label="\$strings\.LabelMore" @click\.stop="showMore">/,
-    '../components/tables/collection/BookTableRow.vue': /<button type="button"[^>]*:aria-label="\$strings\.LabelMore" @click\.stop\.prevent="showMore">/,
-    '../components/cards/ItemSearchCard.vue': /<button v-if="canQueue" type="button"[^>]*:aria-label="\$strings\.LabelMore" @click\.stop\.prevent="showMore">/,
-    '../components/cards/EpisodeSearchCard.vue': /<button v-if="episode && episode\.id" type="button"[^>]*:aria-label="\$strings\.LabelMore" @click\.stop\.prevent="showMore">/,
-    '../components/cards/LazyBookCard.vue': /<button v-if="showQueueButton" type="button"[^>]*:aria-label="\$strings\.LabelMore" @click\.stop\.prevent="showQueueMenu">/
+  // Accessibility of the new controls: a real button (keyboard and TalkBack reach it), a 48 px touch target, a name that says
+  // which item it is for, a decorative icon, and a click that stops here so the card, row or link behind it never fires
+  const controls = ['../components/tables/podcast/EpisodeRow.vue', '../components/tables/podcast/LatestEpisodeRow.vue', '../components/tables/collection/BookTableRow.vue', '../components/cards/ItemSearchCard.vue', '../components/cards/EpisodeSearchCard.vue', '../components/cards/LazyBookCard.vue']
+  for (const path of controls) {
+    const source = await read(path)
+    const found = source.match(/<button[^>]*@click\.stop(?:\.prevent)?="(?:showMore|showQueueMenu)"[^>]*>[\s\S]*?<\/button>/)
+    assert.ok(found, `${path} has the menu button`)
+    const button = found[0]
+    const open = button.slice(0, button.indexOf('>', button.indexOf('@click')) + 1)
+    assert.ok((/\bw-12\b/.test(open) && /\bh-12\b/.test(open)) || (/width: '48px'/.test(open) && /height: '48px'/.test(open)), `${path}: 48 px touch target`)
+    assert.match(open, /:aria-label="(?:\$getString\('LabelMoreOptionsFor'|moreLabel|queueButtonLabel)/, `${path}: names its item`)
+    if (!/\$getString/.test(open)) assert.match(source, /(?:moreLabel|queueButtonLabel)\(\) \{\s*return this\.\$getString\('LabelMoreOptionsFor'/, `${path}: label computed`)
+    assert.match(button, /aria-hidden="true"/, `${path}: decorative icon`)
+    assert.match(button, /more_vert/, path)
   }
-  for (const [path, pattern] of Object.entries(surfaces)) assert.match(await read(path), pattern, path)
+  assert.match(await read('../components/cards/LazyBookCard.vue'), /group-focus-visible:ring-2/, 'the card control shows keyboard focus on its visible circle')
   for (const path of ['../components/tables/podcast/EpisodeRow.vue', '../components/tables/podcast/LatestEpisodeRow.vue']) assert.doesNotMatch(await read(path), /addToPlaylist/, `${path} has one menu, not a second playlist button`)
   assert.match(await read('../components/tables/podcast/EpisodesTable.vue'), /@showMore="showEpisodeMenu"/)
   assert.match(await read('../pages/bookshelf/latest.vue'), /@showMore="showEpisodeMenu"/)

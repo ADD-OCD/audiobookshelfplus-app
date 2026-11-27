@@ -82,8 +82,11 @@
     </div>
 
     <!-- More: Play Next / Add to Queue / Add to Playlist, for one audiobook or one episode (not series, collapsed series or podcasts) -->
-    <button v-if="showQueueButton" type="button" class="absolute z-20 flex items-center justify-center rounded-full bg-black/60 text-white" :style="{ top: 0.25 * sizeMultiplier + 'rem', left: 0.25 * sizeMultiplier + 'rem', width: 2 * sizeMultiplier + 'rem', height: 2 * sizeMultiplier + 'rem' }" :aria-label="$strings.LabelMore" @click.stop.prevent="showQueueMenu">
-      <span class="material-symbols" aria-hidden="true" :style="{ fontSize: 1.375 * sizeMultiplier + 'rem' }">more_vert</span>
+    <button v-if="showQueueButton" type="button" class="group absolute top-0 left-0 z-20 flex items-start justify-start text-white" :style="{ width: '48px', height: '48px', padding: 0.25 * sizeMultiplier + 'rem' }" :aria-label="queueButtonLabel" @click.stop.prevent="showQueueMenu">
+      <!-- The touch target is 48px; the visible circle keeps its size -->
+      <span class="flex items-center justify-center rounded-full bg-black/60 group-focus-visible:ring-2 group-focus-visible:ring-white" aria-hidden="true" :style="{ width: 2 * sizeMultiplier + 'rem', height: 2 * sizeMultiplier + 'rem' }">
+        <span class="material-symbols" :style="{ fontSize: 1.375 * sizeMultiplier + 'rem' }">more_vert</span>
+      </span>
     </button>
 
     <!-- Series sequence -->
@@ -415,6 +418,9 @@ export default {
     rssFeed() {
       if (this.booksInSeries) return null
       return this._libraryItem.rssFeed || null
+    },
+    queueButtonLabel() {
+      return this.$getString('LabelMoreOptionsFor', [this.displayTitle])
     },
     // One playable audiobook or one episode: the only cards that can name exactly what to queue
     showQueueButton() {
