@@ -39,7 +39,7 @@
     </div>
 
     <template v-for="episode in episodesSorted">
-      <tables-podcast-episode-row :episode="episode" :local-episode="localEpisodeMap[episode.id]" :library-item-id="libraryItemId" :local-library-item-id="localLibraryItemId" :is-local="isLocal" :sort-key="sortKey" :auto-downloaded="autoEpisodeIds.includes(episode.id)" :key="episode.id" @addToPlaylist="addEpisodeToPlaylist" />
+      <tables-podcast-episode-row :episode="episode" :local-episode="localEpisodeMap[episode.id]" :library-item-id="libraryItemId" :local-library-item-id="localLibraryItemId" :is-local="isLocal" :sort-key="sortKey" :auto-downloaded="autoEpisodeIds.includes(episode.id)" :key="episode.id" @showMore="showEpisodeMenu" />
     </template>
 
     <!-- Huhhh?
@@ -58,8 +58,10 @@
 import { Dialog } from '@capacitor/dialog'
 import { AbsDownloader } from '@/plugins/capacitor'
 import { podcastSortOverrideKey, resolvePodcastEpisodeSort, sortPodcastEpisodes } from '@/utils/podcastEpisodes'
+import queueActions from '@/mixins/queueActions'
 
 export default {
+  mixins: [queueActions],
   props: {
     libraryItem: {
       type: Object,
@@ -272,9 +274,10 @@ export default {
       this.podcastFeedEpisodes = podcastfeed.episodes
       this.showPodcastEpisodeFeed = true
     },
-    addEpisodeToPlaylist(episode) {
-      this.$store.commit('globals/setSelectedPlaylistItems', [{ libraryItem: this.libraryItem, episode }])
-      this.$store.commit('globals/setShowPlaylistsAddCreateModal', true)
+    // Play Next, Add to Queue and (for server episodes) Add to Playlist, in the player's shared menu
+    showEpisodeMenu(episode) {
+      const withLocal = this.isLocal ? episode : { ...episode, localEpisode: this.localEpisodeMap[episode.id] || null }
+      this.openQueueActions(this.libraryItem, withLocal, this.isLocal ? null : { libraryItem: this.libraryItem, episode })
     },
     setFilter(filter) {
       this.showFiltersModal = false

@@ -6,11 +6,17 @@
       <p v-if="subtitle" class="truncate text-xs text-gray-300">{{ subtitle }}</p>
       <p class="text-xs text-gray-200 truncate">{{ $getString('LabelByAuthor', [authorName]) }}</p>
     </div>
+    <button v-if="episode && episode.id" type="button" class="flex items-center justify-center w-10 min-w-10 h-10 self-center" :aria-label="$strings.LabelMore" @click.stop.prevent="showMore">
+      <span class="material-symbols text-2xl" aria-hidden="true">more_vert</span>
+    </button>
   </div>
 </template>
 
 <script>
+import queueActions from '@/mixins/queueActions'
+
 export default {
+  mixins: [queueActions],
   props: {
     episode: {
       type: Object,
@@ -54,7 +60,12 @@ export default {
       return this.mediaMetadata.author
     }
   },
-  methods: {},
+  methods: {
+    // Play Next / Add to Queue / Add to Playlist for this episode
+    showMore() {
+      this.openQueueActions(this.libraryItem, this.episode)
+    }
+  },
   mounted() {}
 }
 </script>

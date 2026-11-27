@@ -683,3 +683,39 @@ test('the queue entry for an item or episode follows the same identity rules as 
   assert.equal(queueEntryForItem(downloaded, null, false).libraryItemId, 'local_b1', 'away from it only the device copy can be queued')
   assert.deepEqual(nativeQueueItems([queueEntryForItem(downloaded, null, false)]), [{ libraryItemId: 'local_b1', episodeId: null }])
 })
+
+test('every surface sends Play Next and Add to Queue through the shared events and has labeled controls', async () => {
+  const read = async (path) => (await readFile(new URL(path, import.meta.url), 'utf8')).replace(/\r\n/g, '\n')
+  const container = await read('../components/app/AudioPlayerContainer.vue')
+  assert.match(container, /\$eventBus\.\$on\('add-to-queue', this\.addSingleItemToQueue\)/)
+  assert.match(container, /\$eventBus\.\$on\('play-next', this\.playNextSingleItem\)/)
+  assert.match(container, /\$eventBus\.\$on\('show-queue-actions', this\.showQueueActions\)/)
+  assert.match(container, /\$eventBus\.\$off\('play-next', this\.playNextSingleItem\)/)
+  assert.match(container, /<modals-dialog v-model="showQueueActionsModal"/)
+  const strings = JSON.parse(await read('../strings/en-us.json'))
+  for (const key of ['LabelPlayNext', 'LabelAddToQueue', 'LabelAddToPlaylist', 'LabelMore', 'MessageQueuePlayNext', 'MessageQueueAddedToEnd', 'MessageQueueAlreadyQueued']) assert.ok(strings[key], key)
+  assert.equal(JSON.stringify(Object.keys(strings)), JSON.stringify(Object.keys(strings).slice().sort()), 'en-us stays alphabetized')
+  // Rows, cards and search results open the shared menu with a labeled, keyboard-reachable button (no long press)
+  const surfaces = {
+    '../components/tables/podcast/EpisodeRow.vue': /<button class="mx-1\.5" :aria-label="\$strings\.LabelMore" @click\.stop="showMore">/,
+    '../components/tables/podcast/LatestEpisodeRow.vue': /<button class="mx-1\.5" :aria-label="\$strings\.LabelMore" @click\.stop="showMore">/,
+    '../components/tables/collection/BookTableRow.vue': /<button type="button"[^>]*:aria-label="\$strings\.LabelMore" @click\.stop\.prevent="showMore">/,
+    '../components/cards/ItemSearchCard.vue': /<button v-if="canQueue" type="button"[^>]*:aria-label="\$strings\.LabelMore" @click\.stop\.prevent="showMore">/,
+    '../components/cards/EpisodeSearchCard.vue': /<button v-if="episode && episode\.id" type="button"[^>]*:aria-label="\$strings\.LabelMore" @click\.stop\.prevent="showMore">/,
+    '../components/cards/LazyBookCard.vue': /<button v-if="showQueueButton" type="button"[^>]*:aria-label="\$strings\.LabelMore" @click\.stop\.prevent="showQueueMenu">/
+  }
+  for (const [path, pattern] of Object.entries(surfaces)) assert.match(await read(path), pattern, path)
+  for (const path of ['../components/tables/podcast/EpisodeRow.vue', '../components/tables/podcast/LatestEpisodeRow.vue']) assert.doesNotMatch(await read(path), /addToPlaylist/, `${path} has one menu, not a second playlist button`)
+  assert.match(await read('../components/tables/podcast/EpisodesTable.vue'), /@showMore="showEpisodeMenu"/)
+  assert.match(await read('../pages/bookshelf/latest.vue'), /@showMore="showEpisodeMenu"/)
+  // The item and episode menus, and the playlist rows through the item menu, offer both actions
+  const itemMenu = await read('../components/modals/ItemMoreMenuModal.vue')
+  assert.match(itemMenu, /value: 'playNext'/)
+  assert.match(itemMenu, /\$emit\('play-next', this\.queueEntry\)/)
+  assert.match(itemMenu, /\$emit\('add-to-queue', this\.queueEntry\)/)
+  const episodePage = await read('../pages/item/_id/_episode/index.vue')
+  assert.match(episodePage, /\$emit\('play-next', this\.queueEntry\)/)
+  assert.match(episodePage, /\$emit\('add-to-queue', this\.queueEntry\)/)
+  // A podcast series is not an episode: the series cards and the series-level menu never queue
+  assert.doesNotMatch(await read('../components/cards/LazySeriesCard.vue'), /show-queue-actions/)
+})
