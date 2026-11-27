@@ -4,15 +4,12 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import app.absplus.android.data.*
 import app.absplus.android.managers.DbManager
-import app.absplus.android.managers.LocalItemLocks
 import app.absplus.android.models.DownloadItem
 import app.absplus.android.models.DownloadItemPart
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.paperdb.Paper
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
 import org.junit.Before
@@ -22,9 +19,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * A scan (or re-download) of an item that already has local listening progress never replaces it with an older
- * server snapshot. The rule is the one the progress sync with the server uses (ApiHandler.syncLocalMediaProgressForUser):
- * local wins unless the server is newer, and a newer server record is taken only if it is at least as far along or finished.
+ * A scan (or re-download) of an item that already has local listening progress never writes over it: an older server
+ * snapshot cannot replace it, and neither can a save by the player that lands while the scan is deciding (the player
+ * saves without the item lock and Paper has no lock of its own). A newer server record reaches the local one through the
+ * progress sync (ApiHandler.syncLocalMediaProgressForUser), not through the scan. The scan creates the record when none exists.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -61,9 +59,9 @@ class FolderScannerProgressTest {
     return download
   }
 
-  private fun scan(d: DownloadItem): FolderScanner.DownloadItemScanResult {
+  private fun scan(d: DownloadItem, afterProgressRead: () -> Unit = {}): FolderScanner.DownloadItemScanResult {
     var result: FolderScanner.DownloadItemScanResult? = null
-    FolderScanner(ctx).scanDownloadItem(d) { result = it }
+    FolderScanner(ctx, afterProgressRead).scanDownloadItem(d) { result = it }
     return requireNotNull(result)
   }
 
@@ -75,18 +73,6 @@ class FolderScannerProgressTest {
           if (episode == null) "book-1" else "show", if (episode == null) null else "ep")
 
   private fun bytes(progress: LocalMediaProgress?) = mapper.writeValueAsString(progress)
-
-  // --- the rule ---
-
-  @Test fun serverProgressReplacesLocalOnlyWhenNewerAndNotBehindOrFinished() {
-    val l = local("local_book-1", currentTime = 30.0, lastUpdate = 1000L)
-    assertFalse("older server", serverProgressReplacesLocal(l, server(currentTime = 50.0, lastUpdate = 999L)))
-    assertFalse("same time", serverProgressReplacesLocal(l, server(currentTime = 50.0, lastUpdate = 1000L)))
-    assertTrue("newer and further", serverProgressReplacesLocal(l, server(currentTime = 31.0, lastUpdate = 1001L)))
-    assertTrue("newer and equal position", serverProgressReplacesLocal(l, server(currentTime = 30.0, lastUpdate = 1001L)))
-    assertFalse("newer but behind: the sync pushes the local listening up", serverProgressReplacesLocal(l, server(currentTime = 5.0, lastUpdate = 1001L)))
-    assertTrue("newer and finished", serverProgressReplacesLocal(l, server(currentTime = 5.0, lastUpdate = 1001L, finished = true)))
-  }
 
   // --- first scan and normal behavior ---
 
@@ -149,37 +135,30 @@ class FolderScannerProgressTest {
     assertEquals(3000L, kept.lastUpdate)
   }
 
-  @Test fun aNewerServerRecordThatIsFurtherAlongFollowsTheSyncPolicyAndIsTaken() {
-    scan(download())
-    db.saveLocalMediaProgress(local("local_book-1", currentTime = 20.0, lastUpdate = 500L))
-    val result = scan(download(server = server(currentTime = 40.0, lastUpdate = 9000L)))
-    assertEquals(40.0, result.localMediaProgress!!.currentTime, 0.0)
-    assertEquals(9000L, db.getLocalMediaProgress("local_book-1")!!.lastUpdate)
-  }
-
-  @Test fun aNewerServerRecordThatIsBehindDoesNotPullTheLocalListeningBack() {
+  @Test fun aNewerServerRecordIsLeftToTheProgressSyncWhateverItsPositionOrCompletion() {
     scan(download())
     val local = local("local_book-1", currentTime = 50.0, lastUpdate = 500L)
-    db.saveLocalMediaProgress(local)
     val before = bytes(local)
-    scan(download(server = server(currentTime = 8.0, lastUpdate = 9000L)))
-    assertEquals(before, bytes(db.getLocalMediaProgress(local.id)))
+    listOf(
+            server(currentTime = 40.0, lastUpdate = 9000L), // newer and behind
+            server(currentTime = 55.0, lastUpdate = 9000L), // newer and further along
+            server(currentTime = 8.0, lastUpdate = 9000L, finished = true) // newer and finished
+    ).forEach { newer ->
+      db.saveLocalMediaProgress(local)
+      val result = scan(download(server = newer))
+      assertEquals("the scan does not apply it; the sync does", before, bytes(db.getLocalMediaProgress(local.id)))
+      assertEquals(before, bytes(result.localMediaProgress))
+    }
   }
 
-  @Test fun aNewerFinishedServerRecordIsTakenEvenWhenItsPositionIsBehind() {
+  @Test fun progressOfAnotherAccountIsNeverTouchedOrShown() {
     scan(download())
-    db.saveLocalMediaProgress(local("local_book-1", currentTime = 50.0, lastUpdate = 500L))
-    val result = scan(download(server = server(currentTime = 8.0, lastUpdate = 9000L, finished = true)))
-    assertTrue(result.localMediaProgress!!.isFinished)
-    assertTrue(db.getLocalMediaProgress("local_book-1")!!.isFinished)
-  }
-
-  @Test fun progressOfAnotherAccountIsNotTreatedAsThisUsersListening() {
-    scan(download())
-    db.saveLocalMediaProgress(local("local_book-1", currentTime = 54.0, lastUpdate = 1000L, user = "someone-else"))
+    val other = local("local_book-1", currentTime = 54.0, lastUpdate = 1000L, user = "someone-else")
+    db.saveLocalMediaProgress(other)
+    val before = bytes(other)
     val result = scan(download())
-    assertEquals("the previous behavior stands for another owner", 12.0, result.localMediaProgress!!.currentTime, 0.0)
-    assertEquals("user", db.getLocalMediaProgress("local_book-1")!!.serverUserId)
+    assertEquals(before, bytes(db.getLocalMediaProgress(other.id)))
+    assertNull("another owner's listening is not reported as this account's", result.localMediaProgress)
   }
 
   @Test fun anEpisodeKeepsItsOwnProgressAndIdentityWithoutDuplicates() {
@@ -201,28 +180,42 @@ class FolderScannerProgressTest {
     assertEquals("one progress record, not a second one", 1, db.getAllLocalMediaProgress().size)
   }
 
-  // --- concurrency ---
+  // --- concurrency: the player saves between the scan reading and the scan writing ---
 
-  @Test fun aPlaybackWriteThatLandsWhileTheScanWaitsForTheItemIsNotReplacedByTheServerSnapshot() {
-    val d = download()
-    repeat(10) {
-      Paper.book("localMediaProgress").destroy()
-      val ready = CountDownLatch(2)
-      val finished = CountDownLatch(2)
-      val error = AtomicReference<Throwable?>()
-      val written = local("local_book-1", currentTime = 2.0, lastUpdate = 3000L)
-      LocalItemLocks.withItem(written.localLibraryItemId) {
-        Thread { ready.countDown(); try { scan(d) } catch (e: Throwable) { error.set(e) } finally { finished.countDown() } }.start()
-        // The player saves without the item lock (it must not wait on a delete)
-        Thread { ready.countDown(); try { db.saveLocalMediaProgress(written) } catch (e: Throwable) { error.set(e) } finally { finished.countDown() } }.start()
-        assertTrue(ready.await(5, TimeUnit.SECONDS))
-        Thread.sleep(50)
-      }
-      assertTrue(finished.await(10, TimeUnit.SECONDS))
-      error.get()?.let { throw AssertionError(it) }
-      val kept = db.getLocalMediaProgress("local_book-1")!!
-      assertEquals(2.0, kept.currentTime, 0.0)
-      assertEquals(3000L, kept.lastUpdate)
+  @Test fun aPlayerSaveBetweenTheScansReadAndItsDecisionSurvivesWhenARecordExisted() {
+    scan(download())
+    // An older record the server snapshot is newer than and ahead of: the case in which a scan could have written the seed
+    db.saveLocalMediaProgress(local("local_book-1", currentTime = 20.0, lastUpdate = 500L))
+    val played = local("local_book-1", currentTime = 33.0, lastUpdate = 8000L)
+    val result = scan(download(server = server(currentTime = 40.0, lastUpdate = 9000L))) { db.saveLocalMediaProgress(played) }
+    val kept = db.getLocalMediaProgress("local_book-1")!!
+    assertEquals(33.0, kept.currentTime, 0.0)
+    assertEquals(8000L, kept.lastUpdate)
+    assertEquals(bytes(played), bytes(kept))
+    assertEquals("the UI is told what is there now", bytes(played), bytes(result.localMediaProgress))
+  }
+
+  @Test fun aPlayerSaveThatAppearsWhileTheScanWasAboutToCreateTheRecordIsNotReplacedByTheSeed() {
+    val played = local("local_book-1", currentTime = 33.0, lastUpdate = 8000L)
+    assertNull(db.getLocalMediaProgress("local_book-1"))
+    val result = scan(download()) { db.saveLocalMediaProgress(played) }
+    assertEquals(bytes(played), bytes(db.getLocalMediaProgress("local_book-1")))
+    assertEquals("the UI is told what is really there", bytes(played), bytes(result.localMediaProgress))
+  }
+
+  @Test fun aPlayerSaveFromAnotherThreadAfterTheReadIsNotLost() {
+    scan(download())
+    db.saveLocalMediaProgress(local("local_book-1", currentTime = 20.0, lastUpdate = 500L))
+    val played = local("local_book-1", currentTime = 33.0, lastUpdate = 8000L)
+    // The save is made by the player's thread while the scan waits for it, with no timing involved: the scan resumes
+    // only once the save has returned
+    val error = AtomicReference<Throwable?>()
+    scan(download(server = server(currentTime = 40.0, lastUpdate = 9000L))) {
+      val t = Thread { try { db.saveLocalMediaProgress(played) } catch (e: Throwable) { error.set(e) } }
+      t.start()
+      t.join()
     }
+    error.get()?.let { throw AssertionError(it) }
+    assertEquals(bytes(played), bytes(db.getLocalMediaProgress("local_book-1")))
   }
 }
